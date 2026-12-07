@@ -5,12 +5,14 @@ Usage: python3 instagram-post.py <Instagram post URL> <collection dir>
 URL forms: https://www.instagram.com/p/<ID>/, https://www.instagram.com/reel/<ID>/ (the query, such as ?img_index=2, is dropped)
 
 Reads only the public embed page that Instagram offers for embedding a post on other sites (/p/<ID>/embed/captioned/). No login, no cookies.
+Most posts get the rich embed, whose contextJSON holds the post data. Some get the plain embed (contextJSON null): then the caption, account and
+largest image are read from the HTML, and a carousel gives only its first item (noted in skipped).
 Output, in the same layout as the yt-dlp command in from-site.md:
   <dir>/post.jpg (or post-1.jpg, post-2.mp4 ... in carousel order when there are several media files)
   <dir>/post.info.json   {"description": caption, "uploader", "webpage_url", "id", "extractor": "instagram-embed", "files", "skipped"}
 Exit code 3: nothing to collect (post is private, deleted, or the embed page changed). Ask the user for the files instead.
 """
-import json, os, re, sys, urllib.request
+import html, json, os, re, sys, urllib.request
 from urllib.parse import urlsplit
 
 MEDIA_HOSTS = (".cdninstagram.com", ".fbcdn.net")
@@ -28,14 +30,55 @@ def parse_url(url):
     return pid, f"https://www.instagram.com/p/{pid}/"
 
 
-def parse_embed(html):
+def usable(src):
+    return bool(src) and src.startswith("https://") and (urlsplit(src).hostname or "").endswith(MEDIA_HOSTS)
+
+
+def parse_simple_embed(page):
+    """Some posts get the plain embed ("isRichEmbed":false): contextJSON is null and the post is only in the HTML.
+    Returns the same tuple as parse_embed. The plain embed shows one image, so a carousel gives its first item only."""
+    caption, uploader = "", None
+    i = page.find('<div class="Caption">')
+    if i >= 0:
+        seg = page[i + len('<div class="Caption">'):]
+        seg = seg[:min(p for p in (seg.find("</div>"), seg.find("<div"), len(seg)) if p >= 0)]
+        m = re.match(r'\s*<a class="CaptionUsername"[^>]*>([^<]*)</a>', seg)
+        if m:
+            uploader = html.unescape(m.group(1)).strip() or None
+            seg = seg[m.end():]
+        text = re.sub(r"<br\s*/?>", "\n", seg)
+        caption = html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+    if not uploader:
+        m = re.search(r'<span class="UsernameText">([^<]*)</span>', page)
+        uploader = html.unescape(m.group(1)).strip() if m else None
+    media, skipped = [], []
+    m = re.search(r'<img[^>]*class="EmbeddedMediaImage"[^>]*>', page)
+    if m:
+        tag = m.group(0)
+        attr = lambda name: html.unescape((re.search(rf'\s{name}="([^"]*)"', tag) or [None, ""])[1])
+        # srcset items are "<url> <width>w", separated by commas (Instagram puts no space after them)
+        cands = [(int(c.group(2)), c.group(1)) for part in re.split(r",\s*(?=https?://)", attr("srcset"))
+                 if (c := re.fullmatch(r"\s*(\S+)\s+(\d+)w\s*", part))]
+        best = max(cands)[1] if cands else attr("src")
+        if usable(best):
+            media.append((best, "jpg"))
+        else:
+            skipped.append("item 1: image without a usable address")
+    if re.search(r'"isSidecar":\s*true', page):
+        skipped.append("carousel: the plain embed page shows only the first item")
+    return caption, uploader, media, skipped
+
+
+def parse_embed(page):
     """Returns (caption, uploader, media, skipped). media: [(url, ext)], skipped: notes on items that had no file."""
     key = '"contextJSON":'
-    i = html.find(key)
+    i = page.find(key)
     if i < 0:
         return "", None, [], []
+    if page.startswith("null", i + len(key)):
+        return parse_simple_embed(page)
     try:
-        raw, _ = json.JSONDecoder().raw_decode(html, i + len(key))
+        raw, _ = json.JSONDecoder().raw_decode(page, i + len(key))
         post = json.loads(raw)["gql_data"]["shortcode_media"]
     except (ValueError, KeyError, TypeError):
         return "", None, [], []
@@ -48,8 +91,7 @@ def parse_embed(html):
     media, skipped = [], []
     for n, node in enumerate(nodes, 1):
         src, ext = (node.get("video_url"), "mp4") if node.get("is_video") else (node.get("display_url"), "jpg")
-        host = urlsplit(src or "").hostname or ""
-        if src and src.startswith("https://") and host.endswith(MEDIA_HOSTS):
+        if usable(src):
             media.append((src, ext))
         else:
             skipped.append(f"item {n}: {'video' if node.get('is_video') else 'image'} without a usable address")
@@ -73,11 +115,11 @@ def main():
     out = sys.argv[2]
     stop = "→ Ask the user to save the post's images or video and send them as files, with the caption text (from-site.md section 2)."
     try:
-        html = get(post_url + "embed/captioned/").decode("utf-8", "replace")
+        page = get(post_url + "embed/captioned/").decode("utf-8", "replace")
     except Exception as e:
         print(f"Not collecting: could not read the embed page ({e})\n{stop}", file=sys.stderr)
         sys.exit(3)
-    caption, uploader, media, skipped = parse_embed(html)
+    caption, uploader, media, skipped = parse_embed(page)
     if not caption and not media:
         print(f"Not collecting: no caption or media on the embed page (private, deleted, or the page layout changed)\n{stop}", file=sys.stderr)
         sys.exit(3)

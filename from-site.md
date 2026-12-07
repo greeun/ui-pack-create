@@ -68,7 +68,7 @@ For a Threads post (`threads.com` or `threads.net`), yt-dlp has no extractor. Us
 python3 ~/.claude/skills/ui-pack-create/scripts/threads-post.py "<post URL>" "<collection dir>"
 ```
 
-For an Instagram image or carousel post (`/p/<ID>/`), yt-dlp gets only the caption ("No video formats found"). Use this instead; it reads only the public embed page of the post and writes every image (and any video item) in carousel order with the same `post.info.json`. Keep yt-dlp for reels: it gets a higher resolution than the embed page.
+For an Instagram image or carousel post (`/p/<ID>/`), yt-dlp gets only the caption ("No video formats found"). Use this instead; it reads only the public embed page of the post and writes every image (and any video item) in carousel order with the same `post.info.json`. Keep yt-dlp for reels: it gets a higher resolution than the embed page. Some posts get Instagram's plain embed page, which shows only the first item: then `skipped` says so, and if the carousel's other items matter, ask the user for them as files.
 
 ```bash
 python3 ~/.claude/skills/ui-pack-create/scripts/instagram-post.py "<post URL>" "<collection dir>"

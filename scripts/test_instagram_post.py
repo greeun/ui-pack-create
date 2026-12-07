@@ -46,4 +46,24 @@ assert ip.parse_embed(page({**cap, **img("only")}))[2] == [("https://scontent-x.
 assert ip.parse_embed("<html>Log in</html>") == ("", None, [], [])
 assert ip.parse_embed(page(None)) == ("", None, [], [])
 assert ip.parse_embed('"contextJSON":"{broken') == ("", None, [], [])
+
+# Plain embed ("isRichEmbed":false): contextJSON null, post read from the HTML; largest srcset image, entities decoded
+def plain(sidecar=False, caption_tail="</div>", img=True):
+    tag = ('<img class="EmbeddedMediaImage" alt="x" src="https://scontent-x.cdninstagram.com/s.jpg?a=1&amp;b=2" '
+           'srcset="https://scontent-x.cdninstagram.com/m.jpg?a=1&amp;b=2 1080w,https://scontent-x.cdninstagram.com/l.jpg?a=1&amp;b=2 2048w,https://scontent-x.cdninstagram.com/s.jpg 640w" />') if img else ""
+    return ('<span class="UsernameText">studio</span><a class="EmbeddedMedia" href="#">' + tag + '</a>'
+            '<div class="Caption"><a class="CaptionUsername" href="#">studio</a><br /><br />Title &amp; more<br />'
+            'By <a href="/x/">&#064;nixtio</a> <a href="/explore/tags/ui/">#ui</a>' + caption_tail +
+            '<div class="Footer">Add a comment...</div>'
+            '<script>s.handle({"isRichEmbed":false,"isSidecar":' + ("true" if sidecar else "false") + ',"contextJSON":null});</script>')
+assert ip.parse_embed(plain()) == ("Title & more\nBy @nixtio #ui", "studio", [("https://scontent-x.cdninstagram.com/l.jpg?a=1&b=2", "jpg")], [])
+# Caption followed by the comments box: the box is not part of the caption
+assert ip.parse_embed(plain(caption_tail='<div class="CaptionComments"><a>View all comments</a></div></div>'))[0] == "Title & more\nBy @nixtio #ui"
+# Carousel on the plain embed: first item only, noted
+assert ip.parse_embed(plain(sidecar=True))[3] == ["carousel: the plain embed page shows only the first item"]
+# No image on the page: caption only
+assert ip.parse_embed(plain(img=False))[2] == []
+# An image on another host is not fetched
+assert ip.parse_embed(plain().replace("scontent-x.cdninstagram.com", "evil.com"))[2:] == ([], ["item 1: image without a usable address"])
+assert ip.parse_embed('"contextJSON":null}') == ("", None, [], [])
 print("ok")
